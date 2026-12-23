@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Recortador PNG Pro</title>
+  <link rel="manifest" href="manifest.json" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body { height: 100dvh; overflow: hidden; margin: 0; background: #0b0f19; color: #f1f5f9; }
+    #viewport { touch-action: none; }
+    .bg-checker {
+      background-image:
+        linear-gradient(45deg, #2b3446 25%, transparent 25%),
+        linear-gradient(-45deg, #2b3446 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #2b3446 75%),
+        linear-gradient(-45deg, transparent 75%, #2b3446 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+      background-color: #1a2130;
+    }
+    .sheet { transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
+    .sheet-closed { transform: translateY(105%); }
+  </style>
+</head>
+<body class="flex flex-col h-[100dvh]">
+
+  <!-- HEADER FIJO -->
+  <header class="flex items-center justify-between px-3 py-2 bg-slate-900/95 border-b border-slate-800 shrink-0 z-20 gap-2">
+    <div class="min-w-0">
+      <h1 class="text-sm font-bold text-white leading-tight truncate">Recortador PNG Pro</h1>
+      <div id="resBadge" class="text-[11px] text-emerald-400 font-medium truncate">Sin imagen • Máx</div>
+    </div>
+
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="btnUndo" title="Deshacer" class="p-2 rounded-lg bg-slate-800 text-slate-300 disabled:opacity-40" disabled>↩</button>
+      <button id="btnRedo" title="Rehacer" class="p-2 rounded-lg bg-slate-800 text-slate-300 disabled:opacity-40" disabled>↪</button>
+      <label class="px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer">
+        Subir
+        <input id="fileInput" type="file" accept="image/*" class="hidden" />
+      </label>
+      <button id="btnExport" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-40" disabled>
+        PNG
+      </button>
+    </div>
+  </header>
+
+  <!-- ÁREA CENTRAL / LIENZO -->
+  <main id="viewport" class="relative flex-1 overflow-hidden bg-slate-950 flex items-center justify-center">
+    <div id="emptyState" class="text-center px-6 pointer-events-none">
+      <p class="text-slate-300 font-semibold text-base mb-1">Sube tu personaje</p>
+      <p class="text-slate-500 text-xs">Se cargará a su resolución nativa exacta (100% Máx).</p>
+    </div>
+
+    <canvas id="viewCanvas" class="w-full h-full block"></canvas>
+
+    <!-- HUD de Zoom -->
+    <div class="absolute top-3 left-3 flex items-center gap-1.5 bg-slate-900/80 backdrop-blur border border-slate-700/70 rounded-full px-2.5 py-1 text-[11px] text-slate-200 pointer-events-auto">
+      <span id="zoomLabel">100%</span>
+      <button id="btnFit" class="ml-1 px-1.5 py-0.5 rounded bg-slate-700/80 text-white text-[10px]">Centrar</button>
+    </div>
+  </main>
+
+  <!-- BARRA INFERIOR DE HERRAMIENTAS -->
+  <nav class="grid grid-cols-5 gap-1 p-2 bg-slate-900 border-t border-slate-800 shrink-0 z-20">
+    <button data-tool="wand" class="tool-btn flex flex-col items-center justify-center min-h-[48px] rounded-xl bg-sky-600/20 border border-sky-500 text-sky-300 text-[11px] font-medium">
+      <span>🪄</span><span>Varita</span>
+    </button>
+    <button data-tool="poly" class="tool-btn flex flex-col items-center justify-center min-h-[48px] rounded-xl bg-slate-800 border border-transparent text-slate-300 text-[11px] font-medium">
+      <span>⬡</span><span>Polígono</span>
+    </button>
+    <button data-tool="brush" class="tool-btn flex flex-col items-center justify-center min-h-[48px] rounded-xl bg-slate-800 border border-transparent text-slate-300 text-[11px] font-medium">
+      <span>🖌</span><span>Pincel</span>
+    </button>
+    <button data-tool="pan" class="tool-btn flex flex-col items-center justify-center min-h-[48px] rounded-xl bg-slate-800 border border-transparent text-slate-300 text-[11px] font-medium">
+      <span>✋</span><span>Mover</span>
+    </button>
+    <button id="btnSettings" class="flex flex-col items-center justify-center min-h-[48px] rounded-xl bg-slate-800 text-slate-200 text-[11px] font-medium">
+      <span>⚙</span><span>Ajustes</span>
+    </button>
+  </nav>
+
+  <!-- HOJA INFERIOR DE AJUSTES -->
+  <div id="settingsOverlay" class="fixed inset-0 bg-black/50 z-30 hidden"></div>
+  <aside id="settingsSheet" class="sheet sheet-closed fixed left-0 right-0 bottom-0 z-40 bg-slate-900 border-t border-slate-700 rounded-t-2xl p-4 max-h-[75dvh] overflow-y-auto space-y-4">
+    <div class="flex items-center justify-between">
+      <h2 class="text-sm font-bold text-white">Ajustes y Recorte</h2>
+      <button id="btnCloseSettings" class="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs">Cerrar</button>
+    </div>
+
+    <!-- Varita -->
+    <div class="space-y-2 border-b border-slate-800 pb-3">
+      <div class="flex justify-between text-xs"><span class="text-slate-300">Tolerancia de Varita</span><span id="tolVal" class="text-sky-400">32</span></div>
+      <input id="tolerance" type="range" min="0" max="120" value="32" class="w-full accent-sky-500" />
+      <button id="btnClearPivots" class="w-full py-2 rounded-lg bg-slate-800 text-rose-300 text-xs font-medium">Limpiar pivotes de varita</button>
+    </div>
+
+    <!-- Polígono -->
+    <div class="space-y-2 border-b border-slate-800 pb-3">
+      <p class="text-xs text-slate-300 font-semibold">Recorte con Polígono</p>
+      <div class="grid grid-cols-3 gap-2">
+        <button id="btnPolyOutside" class="py-2 rounded-lg bg-sky-700 text-white text-[11px] font-medium">Borrar fuera</button>
+        <button id="btnPolyInside" class="py-2 rounded-lg bg-slate-800 text-slate-200 text-[11px] font-medium">Borrar dentro</button>
+        <button id="btnPolyClear" class="py-2 rounded-lg bg-slate-800 text-rose-300 text-xs font-medium">Limpiar</button>
+      </div>
+    </div>
+
+    <!-- Pincel -->
+    <div class="space-y-2 border-b border-slate-800 pb-3">
+      <div class="flex justify-between text-xs"><span class="text-slate-300">Tamaño de Pincel</span><span id="brushVal" class="text-sky-400">28 px</span></div>
+      <input id="brushSize" type="range" min="4" max="120" value="28" class="w-full accent-sky-500" />
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btnBrushErase" class="py-2 rounded-lg bg-rose-600/30 border border-rose-500 text-rose-200 text-xs font-medium">Borrar</button>
+        <button id="btnBrushRestore" class="py-2 rounded-lg bg-slate-800 border border-transparent text-slate-300 text-xs font-medium">Restaurar</button>
+      </div>
+    </div>
+
+    <!-- Fondo de vista previa -->
+    <div class="space-y-2">
+      <p class="text-xs text-slate-300 font-semibold">Fondo de vista previa</p>
+      <div class="grid grid-cols-4 gap-2 text-[11px]">
+        <button data-bg="checker" class="bg-btn py-2 rounded-lg bg-slate-800 border border-sky-500 text-white">Cuadrícula</button>
+        <button data-bg="#000000" class="bg-btn py-2 rounded-lg bg-black border border-slate-700 text-white">Negro</button>
+        <button data-bg="#ffffff" class="bg-btn py-2 rounded-lg bg-white border border-slate-300 text-black">Blanco</button>
+        <button data-bg="#00b140" class="bg-btn py-2 rounded-lg bg-emerald-600 border border-emerald-500 text-white">Verde</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- MODAL DE EXPORTACIÓN / RESPALDO MÓVIL -->
+  <div id="exportModal" class="fixed inset-0 bg-black/80 z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl p-4 w-full max-w-sm space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold text-white">PNG listo (Máx. calidad)</h3>
+        <button id="btnCloseExport" class="text-slate-400 text-sm px-2">✕</button>
+      </div>
+      <div class="bg-checker rounded-xl overflow-hidden flex items-center justify-center max-h-64 p-2">
+        <img id="exportPreview" class="max-h-60 object-contain" alt="Vista previa PNG" />
+      </div>
+      <p class="text-[11px] text-slate-400 text-center">
+        Si no se descarga automático, mantén presionada la imagen de arriba para guardarla o usa <b>Compartir / Guardar</b>.
+      </p>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btnSharePng" class="py-2.5 rounded-xl bg-sky-600 text-white text-xs font-semibold">Compartir / Guardar</button>
+        <a id="downloadLink" download="personaje_recortado.png" class="py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold text-center">Descargar PNG</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const sourceCanvas = document.createElement('canvas');
+    const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+    const workCanvas = document.createElement('canvas');
+    const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+    const viewCanvas = document.getElementById('viewCanvas');
+    const viewCtx = viewCanvas.getContext('2d');
+
+    sourceCtx.imageSmoothingEnabled = false;
+    workCtx.imageSmoothingEnabled = false;
+
+    let imgLoaded = false;
+    let imgW = 0, imgH = 0;
+    let tool = 'wand';
+    let brushMode = 'erase';
+    let brushSize = 28;
+    let tolerance = 32;
+    let previewBg = 'checker';
+
+    let scale = 1, offsetX = 0, offsetY = 0;
+    let pivots = [];
+    let polyPoints = [];
+
+    let undoStack = [];
+    let redoStack = [];
+    const MAX_HISTORY = 12;
+
+    let lastBlob = null;
+    let lastObjectUrl = null;
+
+    const resBadge = document.getElementById('resBadge');
+    const emptyState = document.getElementById('emptyState');
+    const btnUndo = document.getElementById('btnUndo');
+    const btnRedo = document.getElementById('btnRedo');
+    const btnExport = document.getElementById('btnExport');
+    const zoomLabel = document.getElementById('zoomLabel');
+
+    function resizeView() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = viewCanvas.getBoundingClientRect();
+      viewCanvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      viewCanvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      viewCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      render();
+    }
+    window.addEventListener('resize', resizeView);
+    resizeView();
+
+    function fitImage() {
+      if (!imgLoaded) return;
+      const rect = viewCanvas.getBoundingClientRect();
+      const s = Math.min((rect.width * 0.92) / imgW, (rect.height * 0.92) / imgH);
+      scale = s;
+      offsetX = (rect.width - imgW * scale) / 2;
+      offsetY = (rect.height - imgH * scale) / 2;
+      render();
+    }
+
+    function pushHistory() {
+      if (!imgLoaded) return;
+      try {
+        undoStack.push(workCtx.getImageData(0, 0, imgW, imgH));
+        if (undoStack.length > MAX_HISTORY) undoStack.shift();
+        redoStack = [];
+        updateHistoryButtons();
+      } catch (e) {}
+    }
+
+    function updateHistoryButtons() {
+      btnUndo.disabled = undoStack.length <= 1;
+      btnRedo.disabled = redoStack.length === 0;
+    }
+
+    btnUndo.addEventListener('click', () => {
+      if (undoStack.length <= 1) return;
+      redoStack.push(undoStack.pop());
+      workCtx.putImageData(undoStack[undoStack.length - 1], 0, 0);
+      updateHistoryButtons();
+      render();
+    });
+
+    btnRedo.addEventListener('click', () => {
+      if (!redoStack.length) return;
+      const imgData = redoStack.pop();
+      undoStack.push(imgData);
+      workCtx.putImageData(imgData, 0, 0);
+      updateHistoryButtons();
+      render();
+    });
+
+    document.getElementById('fileInput').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        let bmp;
+        if ('createImageBitmap' in window) {
+          bmp = await createImageBitmap(file, { imageOrientation: 'from-image', resizeQuality: 'high' });
+        } else {
+          bmp = await new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = reject;
+            img.src = URL.createObjectURL(file);
+          });
+        }
+
+        imgW = bmp.width;
+        imgH = bmp.height;
+        sourceCanvas.width = workCanvas.width = imgW;
+        sourceCanvas.height = workCanvas.height = imgH;
+        sourceCtx.imageSmoothingEnabled = false;
+        workCtx.imageSmoothingEnabled = false;
+
+        sourceCtx.clearRect(0, 0, imgW, imgH);
+        sourceCtx.drawImage(bmp, 0, 0, imgW, imgH);
+        workCtx.clearRect(0, 0, imgW, imgH);
+        workCtx.drawImage(sourceCanvas, 0, 0);
+
+        imgLoaded = true;
+        pivots = [];
+        polyPoints = [];
+        undoStack = [];
+        redoStack = [];
+        pushHistory();
+
+        emptyState.classList.add('hidden');
+        btnExport.disabled = false;
+        resBadge.textContent = `${imgW} × ${imgH} px • Máx`;
+        fitImage();
+      } catch (err) {
+        alert('No se pudo cargar la imagen.');
+      }
+      e.target.value = '';
+    });
+
+    function screenToImage(sx, sy) {
+      return { x: (sx - offsetX) / scale, y: (sy - offsetY) / scale };
+    }
+
+    function applyAllPivots() {
+      if (!imgLoaded) return;
+      const srcData = sourceCtx.getImageData(0, 0, imgW, imgH);
+      const outData = new ImageData(new Uint8ClampedArray(srcData.data), imgW, imgH);
+      const d = outData.data;
+      const tolSq = tolerance * tolerance * 3;
+      const visited = new Uint8Array(imgW * imgH);
+      const stack = new Int32Array(imgW * imgH);
+
+      for (const p of pivots) {
+        const sx = Math.round(p.x);
+        const sy = Math.round(p.y);
+        if (sx < 0 || sy < 0 || sx >= imgW || sy >= imgH) continue;
+        const startIdx = sy * imgW + sx;
+        const s4 = startIdx * 4;
+        const tr = d[s4], tg = d[s4 + 1], tb = d[s4 + 2], ta = d[s4 + 3];
+        if (ta === 0) continue;
+
+        let sp = 0;
+        stack[sp++] = startIdx;
+        visited[startIdx] = 1;
+
+        while (sp > 0) {
+          const idx = stack[--sp];
+          const p4 = idx * 4;
+          d[p4 + 3] = 0;
+
+          const x = idx % imgW;
+          const y = (idx - x) / imgW;
+
+          const neighbors = [
+            x > 0 ? idx - 1 : -1,
+            x + 1 < imgW ? idx + 1 : -1,
+            y > 0 ? idx - imgW : -1,
+            y + 1 < imgH ? idx + imgW : -1
+          ];
+
+          for (let i = 0; i < 4; i++) {
+            const n = neighbors[i];
+            if (n < 0 || visited[n]) continue;
+            const n4 = n * 4;
+            const dr = d[n4] - tr;
+            const dg = d[n4 + 1] - tg;
+            const db = d[n4 + 2] - tb;
+            if (dr * dr + dg * dg + db * db <= tolSq) {
+              visited[n] = 1;
+              stack[sp++] = n;
+            }
+          }
+        }
+      }
+
+      workCtx.putImageData(outData, 0, 0);
+      render();
+    }
+
+    function applyPolygon(eraseOutside) {
+      if (!imgLoaded || polyPoints.length < 3) return;
+      workCtx.save();
+      workCtx.beginPath();
+      polyPoints.forEach((pt, i) => (i === 0 ? workCtx.moveTo(pt.x, pt.y) : workCtx.lineTo(pt.x, pt.y)));
+      workCtx.closePath();
+      workCtx.globalCompositeOperation = eraseOutside ? 'destination-in' : 'destination-out';
+      workCtx.fill();
+      workCtx.restore();
+      pushHistory();
+      render();
+    }
+
+    function applyBrush(ix, iy) {
+      if (!imgLoaded) return;
+      const r = brushSize / 2;
+      if (brushMode === 'erase') {
+        workCtx.save();
+        workCtx.globalCompositeOperation = 'destination-out';
+        workCtx.beginPath();
+        workCtx.arc(ix, iy, r, 0, Math.PI * 2);
+        workCtx.fill();
+        workCtx.restore();
+      } else {
+        workCtx.save();
+        workCtx.beginPath();
+        workCtx.arc(ix, iy, r, 0, Math.PI * 2);
+        workCtx.clip();
+        workCtx.drawImage(sourceCanvas, 0, 0);
+        workCtx.restore();
+      }
+      render();
+    }
+
+    function drawChecker(ctx, x, y, w, h) {
+      const size = 14;
+      ctx.fillStyle = '#1f2937';
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = '#334155';
+      for (let yy = 0; yy < h; yy += size) {
+        for (let xx = 0; xx < w; xx += size) {
+          if (((Math.floor(xx / size) + Math.floor(yy / size)) % 2) === 0) {
+            ctx.fillRect(x + xx, y + yy, Math.min(size, w - xx), Math.min(size, h - yy));
+          }
+        }
+      }
+    }
+
+    function render() {
+      const rect = viewCanvas.getBoundingClientRect();
+      viewCtx.clearRect(0, 0, rect.width, rect.height);
+      zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+      if (!imgLoaded) return;
+
+      const dx = offsetX, dy = offsetY, dw = imgW * scale, dh = imgH * scale;
+      if (previewBg === 'checker') {
+        drawChecker(viewCtx, dx, dy, dw, dh);
+      } else {
+        viewCtx.fillStyle = previewBg;
+        viewCtx.fillRect(dx, dy, dw, dh);
+      }
+
+      viewCtx.drawImage(workCanvas, dx, dy, dw, dh);
+
+      if (polyPoints.length > 0) {
+        viewCtx.strokeStyle = '#38bdf8';
+        viewCtx.lineWidth = 2;
+        viewCtx.beginPath();
+        polyPoints.forEach((p, i) => {
+          const sx = offsetX + p.x * scale;
+          const sy = offsetY + p.y * scale;
+          if (i === 0) viewCtx.moveTo(sx, sy);
+          else viewCtx.lineTo(sx, sy);
+        });
+        if (polyPoints.length >= 3) viewCtx.closePath();
+        viewCtx.stroke();
+
+        polyPoints.forEach((p) => {
+          const sx = offsetX + p.x * scale;
+          const sy = offsetY + p.y * scale;
+          viewCtx.fillStyle = '#0ea5e9';
+          viewCtx.beginPath();
+          viewCtx.arc(sx, sy, 8, 0, Math.PI * 2);
+          viewCtx.fill();
+          viewCtx.strokeStyle = '#fff';
+          viewCtx.lineWidth = 2;
+          viewCtx.stroke();
+        });
+      }
+
+      pivots.forEach((p) => {
+        const sx = offsetX + p.x * scale;
+        const sy = offsetY + p.y * scale;
+        viewCtx.fillStyle = 'rgba(244, 63, 94, 0.9)';
+        viewCtx.beginPath();
+        viewCtx.arc(sx, sy, 9, 0, Math.PI * 2);
+        viewCtx.fill();
+        viewCtx.strokeStyle = '#fff';
+        viewCtx.lineWidth = 2;
+        viewCtx.stroke();
+      });
+    }
+
+    const pointers = new Map();
+    let lastPinchDist = null;
+    let lastPinchMid = null;
+    let isDrawing = false;
+
+    viewCanvas.addEventListener('pointerdown', (e) => {
+      if (!imgLoaded) return;
+      viewCanvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+
+      if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        lastPinchMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        return;
+      }
+
+      const { x, y } = screenToImage(e.offsetX, e.offsetY);
+      if (tool === 'wand') {
+        pivots.push({ x, y });
+        applyAllPivots();
+        pushHistory();
+      } else if (tool === 'poly') {
+        polyPoints.push({ x, y });
+        render();
+      } else if (tool === 'brush') {
+        isDrawing = true;
+        applyBrush(x, y);
+      } else if (tool === 'pan') {
+        isDrawing = true;
+      }
+    });
+
+    viewCanvas.addEventListener('pointermove', (e) => {
+      if (!imgLoaded) return;
+      const prev = pointers.get(e.pointerId);
+      pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+
+      if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        if (lastPinchDist && lastPinchMid) {
+          const factor = dist / lastPinchDist;
+          const nextScale = Math.min(8, Math.max(0.1, scale * factor));
+          offsetX = mid.x - ((mid.x - offsetX) / scale) * nextScale + (mid.x - lastPinchMid.x);
+          offsetY = mid.y - ((mid.y - offsetY) / scale) * nextScale + (mid.y - lastPinchMid.y);
+          scale = nextScale;
+          render();
+        }
+        lastPinchDist = dist;
+        lastPinchMid = mid;
+        return;
+      }
+
+      if (!isDrawing || !prev) return;
+      if (tool === 'pan') {
+        offsetX += e.offsetX - prev.x;
+        offsetY += e.offsetY - prev.y;
+        render();
+      } else if (tool === 'brush') {
+        const { x, y } = screenToImage(e.offsetX, e.offsetY);
+        applyBrush(x, y);
+      }
+    });
+
+    function endPointer(e) {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) { lastPinchDist = null; lastPinchMid = null; }
+      if (isDrawing && tool === 'brush') pushHistory();
+      isDrawing = false;
+    }
+    viewCanvas.addEventListener('pointerup', endPointer);
+    viewCanvas.addEventListener('pointercancel', endPointer);
+
+    document.querySelectorAll('.tool-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        tool = btn.dataset.tool;
+        document.querySelectorAll('.tool-btn').forEach((b) => {
+          const active = b.dataset.tool === tool;
+          b.className = active
+            ? 'tool-btn flex flex-col items-center justify-center min-h-[48px] rounded-xl bg-sky-600/20 border border-sky-500 text-sky-300 text-[11px] font-medium'
+            : 'tool-btn flex flex-col items-center justify-center min-h-[48px] rounded-xl bg-slate-800 border border-transparent text-slate-300 text-[11px] font-medium';
+        });
+      });
+    });
+
+    document.getElementById('btnFit').addEventListener('click', fitImage);
+
+    const sheet = document.getElementById('settingsSheet');
+    const overlay = document.getElementById('settingsOverlay');
+    const toggleSheet = (open) => {
+      sheet.classList.toggle('sheet-closed', !open);
+      overlay.classList.toggle('hidden', !open);
+    };
+    document.getElementById('btnSettings').addEventListener('click', () => toggleSheet(true));
+    document.getElementById('btnCloseSettings').addEventListener('click', () => toggleSheet(false));
+    overlay.addEventListener('click', () => toggleSheet(false));
+
+    document.getElementById('tolerance').addEventListener('input', (e) => {
+      tolerance = Number(e.target.value);
+      document.getElementById('tolVal').textContent = tolerance;
+      if (pivots.length) applyAllPivots();
+    });
+    document.getElementById('btnClearPivots').addEventListener('click', () => {
+      pivots = [];
+      if (imgLoaded) {
+        workCtx.clearRect(0, 0, imgW, imgH);
+        workCtx.drawImage(sourceCanvas, 0, 0);
+        pushHistory();
+        render();
+      }
+    });
+
+    document.getElementById('btnPolyOutside').addEventListener('click', () => applyPolygon(true));
+    document.getElementById('btnPolyInside').addEventListener('click', () => applyPolygon(false));
+    document.getElementById('btnPolyClear').addEventListener('click', () => { polyPoints = []; render(); });
+
+    document.getElementById('brushSize').addEventListener('input', (e) => {
+      brushSize = Number(e.target.value);
+      document.getElementById('brushVal').textContent = `${brushSize} px`;
+    });
+    document.getElementById('btnBrushErase').addEventListener('click', () => {
+      brushMode = 'erase';
+      document.getElementById('btnBrushErase').className = 'py-2 rounded-lg bg-rose-600/30 border border-rose-500 text-rose-200 text-xs font-medium';
+      document.getElementById('btnBrushRestore').className = 'py-2 rounded-lg bg-slate-800 border border-transparent text-slate-300 text-xs font-medium';
+    });
+    document.getElementById('btnBrushRestore').addEventListener('click', () => {
+      brushMode = 'restore';
+      document.getElementById('btnBrushRestore').className = 'py-2 rounded-lg bg-emerald-600/30 border border-emerald-500 text-emerald-200 text-xs font-medium';
+      document.getElementById('btnBrushErase').className = 'py-2 rounded-lg bg-slate-800 border border-transparent text-slate-300 text-xs font-medium';
+    });
+
+    document.querySelectorAll('.bg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        previewBg = btn.dataset.bg;
+        render();
+      });
+    });
+
+    const exportModal = document.getElementById('exportModal');
+    const exportPreview = document.getElementById('exportPreview');
+    const downloadLink = document.getElementById('downloadLink');
+
+    btnExport.addEventListener('click', () => {
+      if (!imgLoaded) return;
+      workCanvas.toBlob((blob) => {
+        if (!blob) return;
+        lastBlob = blob;
+        if (lastObjectUrl) URL.revokeObjectURL(lastObjectUrl);
+        lastObjectUrl = URL.createObjectURL(blob);
+        exportPreview.src = lastObjectUrl;
+        downloadLink.href = lastObjectUrl;
+        exportModal.classList.remove('hidden');
+      }, 'image/png', 1.0);
+    });
+
+    document.getElementById('btnCloseExport').addEventListener('click', () => {
+      exportModal.classList.add('hidden');
+    });
+
+    document.getElementById('btnSharePng').addEventListener('click', async () => {
+      if (!lastBlob) return;
+      const file = new File([lastBlob], 'personaje_recortado.png', { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: 'PNG recortado' });
+        } catch (e) {}
+      } else {
+        window.open(lastObjectUrl, '_blank');
+      }
+    });
+  </script>
+</body>
+</html>
